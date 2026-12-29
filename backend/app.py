@@ -1,4 +1,4 @@
-from flask import Flask, request, jsonify, session,Response
+from flask import Flask, request, jsonify, session, Response, g, has_app_context
 from flask_cors import CORS
 import mysql.connector
 from mysql.connector import Error
@@ -61,13 +61,45 @@ DB_CONFIG = {
     'database': os.getenv('DB_NAME', 'student_skill_exchange'),'charset':'utf8mb4',
 }
 def get_db():
-    """Get a database connection."""
+    """Get a request-scoped database connection.
+
+    Reuses the connection stored on flask.g within the current request.
+    If an earlier inline conn.close() closed it, a fresh connection is
+    created. Outside an application context (standalone script usage),
+    returns a direct connection exactly as before — caller closes it.
+    """
+    if not has_app_context():
+        try:
+            return mysql.connector.connect(**DB_CONFIG)
+        except Error as e:
+            print(f"Database connection error: {e}")
+            return None
+    conn = getattr(g, '_skillx_db', None)
+    if conn is not None:
+        try:
+            if conn.is_connected():
+                return conn
+        except Exception:
+            pass
     try:
         conn = mysql.connector.connect(**DB_CONFIG)
+        g._skillx_db = conn
         return conn
     except Error as e:
         print(f"Database connection error: {e}")
         return None
+
+@app.teardown_appcontext
+def _release_db(exc):
+    """Release the request-scoped connection on every request end,
+    including early returns and unhandled exceptions."""
+    conn = g.pop('_skillx_db', None)
+    if conn is not None:
+        try:
+            if conn.is_connected():
+                conn.close()
+        except Exception:
+            pass
 
 def hash_password(password):
     return hashlib.sha256(password.encode()).hexdigest()
