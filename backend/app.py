@@ -1747,18 +1747,24 @@ def get_dashboard(student_id):
     """)
     leaderboard = cursor.fetchall()
 
-    # Analytics — personal stats
-    cursor.execute("SELECT COUNT(*) AS cnt FROM exchange_requests WHERE sender_id=%s AND status='accepted'", (student_id,))
-    exchanges_done = cursor.fetchone()['cnt']
-
-    cursor.execute("SELECT COUNT(*) AS cnt FROM student_skills WHERE student_id=%s AND type='learn'", (student_id,))
-    skills_learning = cursor.fetchone()['cnt']
-
-    cursor.execute("SELECT COUNT(*) AS cnt FROM student_skills WHERE student_id=%s AND type='teach'", (student_id,))
-    skills_teaching = cursor.fetchone()['cnt']
-
-    cursor.execute("SELECT COALESCE(SUM(hours_spent),0) AS hrs FROM skill_progress WHERE student_id=%s", (student_id,))
-    total_hours = float(cursor.fetchone()['hrs'])
+    # Analytics — personal stats (single round trip; each scalar subquery
+    # preserves the exact original COUNT/SUM filters and aggregate semantics)
+    cursor.execute("""
+        SELECT
+            (SELECT COUNT(*) FROM exchange_requests
+             WHERE sender_id=%s AND status='accepted')        AS exchanges_done,
+            (SELECT COUNT(*) FROM student_skills
+             WHERE student_id=%s AND type='learn')           AS skills_learning,
+            (SELECT COUNT(*) FROM student_skills
+             WHERE student_id=%s AND type='teach')           AS skills_teaching,
+            (SELECT COALESCE(SUM(hours_spent),0) FROM skill_progress
+             WHERE student_id=%s)                            AS hrs
+    """, (student_id, student_id, student_id, student_id))
+    _analytics_row = cursor.fetchone()
+    exchanges_done  = _analytics_row['exchanges_done']
+    skills_learning = _analytics_row['skills_learning']
+    skills_teaching = _analytics_row['skills_teaching']
+    total_hours     = float(_analytics_row['hrs'])
 
     # Recommended skills based on what similar learners study
     cursor.execute("""
